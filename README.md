@@ -3,7 +3,6 @@
 [![npm version](https://img.shields.io/npm/v/@orellbuehler/sonarr-mcp)](https://www.npmjs.com/package/@orellbuehler/sonarr-mcp)
 [![CI](https://github.com/OrellBuehler/sonarr-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/OrellBuehler/sonarr-mcp/actions/workflows/ci.yml)
 [![license](https://img.shields.io/npm/l/@orellbuehler/sonarr-mcp)](LICENSE)
-[![node](https://img.shields.io/node/v/@orellbuehler/sonarr-mcp)](package.json)
 
 Connect AI agents to [Sonarr](https://sonarr.tv/). This [Model Context Protocol](https://modelcontextprotocol.io/) server exposes the Sonarr v3 API as 136 tools, so assistants like Claude can manage your TV library — add series, chase missing episodes, unstick the download queue, tune quality profiles, and diagnose health issues.
 
@@ -34,10 +33,12 @@ Things you can ask once it's connected:
 
 ## Quick start
 
-The package is published as [`@orellbuehler/sonarr-mcp`](https://www.npmjs.com/package/@orellbuehler/sonarr-mcp) and runs directly with `npx` — no clone or build needed.
+The server is a single native binary. Pick one of three ways to get it.
 
 1. Get your API key from Sonarr: **Settings > General > Security > API Key**
-2. Register the server with your MCP client. With Claude Code:
+2. Install and register the server with your MCP client.
+
+**npx** (needs Node 18 or newer; the npm package [`@orellbuehler/sonarr-mcp`](https://www.npmjs.com/package/@orellbuehler/sonarr-mcp) bundles the binaries for Linux x64 and arm64 (static musl), macOS x64 and arm64, and Windows x64). With Claude Code:
 
 ```bash
 claude mcp add sonarr \
@@ -63,6 +64,25 @@ Or as JSON config (Claude Desktop and most other MCP clients use the same shape)
 }
 ```
 
+**Prebuilt binary:** download `sonarr-mcp-<platform>` (`.exe` on Windows; platforms are `linux-x64`, `linux-arm64`, `darwin-x64`, `darwin-arm64`, `win32-x64`) from the [GitHub Releases](https://github.com/OrellBuehler/sonarr-mcp/releases) page, check it against `SHA256SUMS` (`sha256sum -c --ignore-missing SHA256SUMS`), make it executable (`chmod +x`) and register its path:
+
+```bash
+claude mcp add sonarr \
+  --env SONARR_URL=http://your-sonarr-host:8989 \
+  --env SONARR_API_KEY=your-api-key \
+  -- /path/to/sonarr-mcp
+```
+
+In a JSON config, set `"command"` to the binary's path and leave `"args"` out.
+
+**From source** (needs Rust 1.85 or newer):
+
+```bash
+cargo install --git https://github.com/OrellBuehler/sonarr-mcp
+```
+
+This puts `sonarr-mcp` in `~/.cargo/bin`.
+
 3. Restart your MCP client. The tools are available immediately.
 
 If Sonarr runs behind a reverse proxy with a URL base, include it in `SONARR_URL` (e.g. `https://media.example.com/sonarr`).
@@ -76,8 +96,6 @@ If Sonarr runs behind a reverse proxy with a URL base, include it in `SONARR_URL
 | `SONARR_API_KEY` | yes      | API key from Settings > General > Security.                                                                    |
 
 The server speaks stdio only — it is a single-user, single-instance server. It is never asked for your key over the network; the key is read from the environment and sent to Sonarr as the `X-Api-Key` header. Redirects are not followed, so the key is never forwarded to another host — point `SONARR_URL` at the final address, including the URL base.
-
-Requires Node.js 22 or newer.
 
 ## Available tools
 
@@ -119,13 +137,11 @@ Requires Node.js 22 or newer.
 ## Development
 
 ```bash
-npm install
-npm run build         # tsc -> dist/
-npm test              # vitest run
-npm run lint          # eslint src
-npm run typecheck     # tsc --noEmit
-npm run format        # prettier --write .
-npm run spec:update   # refresh sonarr-openapi.json from the Sonarr repo
+cargo build --release   # target/release/sonarr-mcp
+cargo test
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+scripts/update-openapi.sh   # refresh sonarr-openapi.json from the Sonarr repo
 ```
 
 `sonarr-openapi.json` is a vendored copy of the [Sonarr v3 OpenAPI spec](https://sonarr.tv/docs/api/) and is the reference for tool parameters — it is not used at runtime.
