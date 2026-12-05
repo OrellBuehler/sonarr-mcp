@@ -576,3 +576,193 @@ pub fn restore_redacted(
     }
     Ok(out)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn obj(v: Value) -> Map<String, Value> {
+        v.as_object().unwrap().clone()
+    }
+
+    #[test]
+    fn qs_returns_an_empty_string_when_nothing_is_set() {
+        assert_eq!(
+            Qs::new()
+                .add("a", None)
+                .add("b", Some(&Value::Null))
+                .build(),
+            ""
+        );
+    }
+
+    #[test]
+    fn qs_repeats_array_values_as_separate_parameters() {
+        let q = Qs::new()
+            .add("seriesIds", Some(&json!([1, 2])))
+            .set("page", 3);
+        assert_eq!(q.build(), "?seriesIds=1&seriesIds=2&page=3");
+    }
+
+    #[test]
+    fn qs_keeps_false_and_zero() {
+        assert_eq!(
+            Qs::new().set("monitored", false).set("page", 0).build(),
+            "?monitored=false&page=0"
+        );
+    }
+
+    #[test]
+    fn prune_drops_missing_but_keeps_null_and_false() {
+        let out = prune(vec![
+            ("a", None),
+            ("b", Some(Value::Null)),
+            ("c", Some(json!(false))),
+        ]);
+        assert_eq!(Value::Object(out), json!({"b": null, "c": false}));
+    }
+
+    #[test]
+    fn summarize_series_flattens_the_statistics_block() {
+        let s = summarize_series(&json!({
+            "id": 7,
+            "title": "Show",
+            "year": 2020,
+            "monitored": true,
+            "overview": "long text",
+            "images": [{}],
+            "statistics": {"seasonCount": 3, "episodeFileCount": 20, "sizeOnDisk": 123}
+        }))
+        .unwrap();
+        assert_eq!(s["id"], 7);
+        assert_eq!(s["title"], "Show");
+        assert_eq!(s["seasonCount"], 3);
+        assert_eq!(s["sizeOnDisk"], 123);
+        assert!(s.get("overview").is_none());
+        assert!(s.get("images").is_none());
+    }
+
+    #[test]
+    fn summarize_episode_lifts_the_series_title_and_drops_the_episode_file_object() {
+        let e = summarize_episode(&json!({
+            "id": 3,
+            "seriesId": 7,
+            "seasonNumber": 1,
+            "episodeNumber": 2,
+            "title": "Pilot",
+            "hasFile": true,
+            "episodeFileId": 44,
+            "episodeFile": {"path": "/tv/x.mkv"},
+            "series": {"id": 7, "title": "Show"}
+        }))
+        .unwrap();
+        assert_eq!(e["id"], 3);
+        assert_eq!(e["seriesTitle"], "Show");
+        assert_eq!(e["episodeFileId"], 44);
+        assert!(e.get("episodeFile").is_none());
+    }
+
+    #[test]
+    fn summarize_release_flattens_quality_and_languages() {
+        let r = summarize_release(&json!({
+            "guid": "g",
+            "title": "Show.S01E01",
+            "indexerId": 2,
+            "quality": {"quality": {"name": "WEBDL-1080p"}},
+            "languages": [{"id": 1, "name": "English"}],
+            "rejected": true,
+            "rejections": ["size"]
+        }))
+        .unwrap();
+        assert_eq!(r["guid"], "g");
+        assert_eq!(r["quality"], "WEBDL-1080p");
+        assert_eq!(r["languages"], json!(["English"]));
+        assert_eq!(r["rejections"], json!(["size"]));
+    }
+
+    #[test]
+    fn summarize_list_maps_paged_records_and_honours_detailed() {
+        let paged =
+            json!({"page": 1, "totalRecords": 1, "records": [{"id": 1, "seasonNumber": 2}]});
+        let mapped = summarize_list(&paged, summarize_episode, false).unwrap();
+        assert_eq!(mapped["totalRecords"], 1);
+        assert_eq!(mapped["records"][0], json!({"id": 1, "seasonNumber": 2}));
+        assert_eq!(
+            summarize_list(&paged, summarize_episode, true).unwrap(),
+            paged
+        );
+    }
+
+    #[test]
+    fn redact_secrets_masks_secret_looking_keys_and_credentials_inside_urls() {
+        let out = redact_secrets(&json!({
+            "apiKey": "k",
+            "api_key": "k",
+            "proxyPassword": "p",
+            "authToken": "t",
+            "clientSecret": "s",
+            "password": "",
+            "port": 8989,
+            "authenticationMethod": "forms",
+            "url": "http://a:b@host/path?token=abc&x=1"
+        }));
+        assert_eq!(
+            out,
+            json!({
+                "apiKey": REDACTED,
+                "api_key": REDACTED,
+                "proxyPassword": REDACTED,
+                "authToken": REDACTED,
+                "clientSecret": REDACTED,
+                "password": "",
+                "port": 8989,
+                "authenticationMethod": "forms",
+                "url": format!("http://{REDACTED}@host/path?token={REDACTED}&x=1")
+            })
+        );
+        assert_eq!(redact_secrets(&json!([1])), json!([1]));
+        assert_eq!(redact_secrets(&json!("text")), json!("text"));
+    }
+
+    #[test]
+    fn redact_provider_handles_arrays_presets_and_non_string_private_values() {
+        let out = redact_provider(&json!([{
+            "fields": [{"name": "pin", "value": 1234, "privacy": "password"}],
+            "presets": [{"fields": [{"name": "apiKey", "value": "x"}]}]
+        }]));
+        assert_eq!(out[0]["fields"][0]["value"], REDACTED);
+        assert_eq!(out[0]["presets"][0]["fields"][0]["value"], REDACTED);
+    }
+
+    #[test]
+    fn has_redacted_finds_placeholders_at_any_depth() {
+        assert!(has_redacted(
+            &json!({"a": [{"b": format!("x{REDACTED}y")}]})
+        ));
+        assert!(!has_redacted(
+            &json!({"a": [{"b": "********"}], "c": 1, "d": null})
+        ));
+    }
+
+    #[test]
+    fn restore_redacted_takes_top_level_values_and_fields_from_the_stored_object() {
+        let incoming = obj(json!({
+            "name": "n",
+            "url": format!("http://{REDACTED}@h"),
+            "fields": [{"name": "k", "value": REDACTED}]
+        }));
+        let stored = json!({"url": "http://a:b@h", "fields": [{"name": "k", "value": "real"}]});
+        assert_eq!(
+            Value::Object(restore_redacted(&incoming, &stored).unwrap()),
+            json!({"name": "n", "url": "http://a:b@h", "fields": [{"name": "k", "value": "real"}]})
+        );
+        let missing = restore_redacted(&obj(json!({"url": REDACTED})), &json!({})).unwrap_err();
+        assert!(missing.to_string().contains("no stored value"));
+        let missing = restore_redacted(
+            &obj(json!({"fields": [{"name": "k", "value": REDACTED}]})),
+            &json!({}),
+        )
+        .unwrap_err();
+        assert!(missing.to_string().contains("no stored value"));
+    }
+}

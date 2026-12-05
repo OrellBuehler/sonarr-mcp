@@ -649,6 +649,43 @@ mod tests {
     }
 
     #[test]
+    fn checks_patterns_and_the_safe_integer_range() {
+        fn plain(s: &str) -> bool {
+            !s.is_empty()
+                && s.chars()
+                    .all(|c| c.is_alphanumeric() || c == '.' || c == '_' || c == '-')
+        }
+        let shape = object(vec![
+            (
+                "name",
+                string().regex(Pattern {
+                    source: "^[\\w.-]+$",
+                    message: "Must be a plain file name",
+                    test: plain,
+                }),
+            ),
+            ("n", int().optional()),
+        ]);
+        assert_eq!(
+            shape.input_schema()["properties"]["name"]["pattern"],
+            json!("^[\\w.-]+$")
+        );
+        assert!(shape.parse(Some(&json!({"name": "a.txt"}))).is_ok());
+        assert!(shape
+            .parse(Some(&json!({"name": "a/b"})))
+            .unwrap_err()
+            .contains("Must be a plain file name"));
+        assert!(shape
+            .parse(Some(&json!({"name": "a", "n": 1e300})))
+            .unwrap_err()
+            .contains("Too big: expected int to be <=9007199254740991"));
+        assert!(shape
+            .parse(Some(&json!({"name": "a", "n": -9007199254740993_i64})))
+            .unwrap_err()
+            .contains("Too small: expected int to be >=-9007199254740991"));
+    }
+
+    #[test]
     fn emits_zod_style_json_schema() {
         let schema = Value::Object(shape().input_schema());
         assert_eq!(schema["$schema"], "http://json-schema.org/draft-07/schema#");
