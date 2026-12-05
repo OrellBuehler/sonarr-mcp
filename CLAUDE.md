@@ -6,78 +6,96 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 A STDIO MCP server that exposes the Sonarr v3 REST API as tools for AI agents: series and episode
 management, the download queue, interactive release search, quality profiles, provider configuration
-and system diagnostics. Published to npm as `@orellbuehler/sonarr-mcp` and run via `npx`; the compiled
-`dist/index.js` is the `bin` entry. See `README.md` for the tool catalog and env-var reference.
+and system diagnostics. A Rust crate (ported from TypeScript in 0.3.0) that builds the binary
+`sonarr-mcp`. It is distributed three ways: GitHub Release assets, `cargo install --git`, and the npm
+package `@orellbuehler/sonarr-mcp`, which bundles the prebuilt binaries for five platforms behind a
+tiny Node launcher (`bin/sonarr-mcp.js`). See `README.md` for the tool catalog and env-var reference.
 
 ## Commands
 
 ```bash
-npm run build         # tsc -> dist/
-npm test              # vitest run (all tests)
-npm run test:watch    # vitest watch
-npm run lint          # eslint src
-npm run typecheck     # tsc --noEmit
-npm run format        # prettier --write .
-npm run format:check  # prettier --check . (what CI runs)
-npm run spec:update   # refresh sonarr-openapi.json from the Sonarr repo
+cargo build --release                        # target/release/sonarr-mcp
+cargo test                                   # all unit and integration tests
+cargo fmt --check                            # cargo fmt to fix
+cargo clippy --all-targets -- -D warnings
+scripts/check-npm-package.sh                 # needs binaries/linux-x64/sonarr-mcp (see below)
+scripts/update-openapi.sh                    # refresh sonarr-openapi.json from the Sonarr repo
 ```
 
 Run a single test file or pattern:
 
 ```bash
-npx vitest run src/__tests__/series.test.ts
-npx vitest run -t "set_season_monitored"
+cargo test --test series
+cargo test --test series set_season_monitored
 ```
 
-CI (`.github/workflows/ci.yml`) runs `format:check`, `lint`, `typecheck`, and `test` in that order —
-all must pass. Run them locally before committing.
+CI (`.github/workflows/ci.yml`) runs fmt, clippy, test, a build of all five targets (`build.yml`, a
+reusable workflow also used by `publish.yml`) and `scripts/check-npm-package.sh`. Run fmt, clippy and
+test locally before committing.
+
+## Disk hygiene
+
+`target/` grows to several GB. When work in this repo is finished, run `cargo clean`, and remove any
+temporary worktrees (`git worktree remove`).
 
 ## Architecture
 
-Request flow: `index.ts` reads config, builds the server via `server.ts:createServer(client)`, and
-connects it over stdio. Every tool goes through the one REST `client`.
+Request flow: `main.rs` reads `Config::from_env()`, builds one `SonarrClient` into a `Ctx`, builds the
+registry with `server.rs:build_registry`, wraps it in `SonarrServer` and serves it over stdio with
+`rmcp`. Every tool goes through the one REST client.
 
-- **`src/index.ts`** — entry point. Stdio transport only (single-user).
-- **`src/config.ts`** — reads env at import time and **exits the process** if `SONARR_URL`/
-  `SONARR_SERVER` or `SONARR_API_KEY` is missing. Normalizes the base URL (adds `http://`, strips
-  trailing slashes) and exports `client`.
-- **`src/sonarr/client.ts`** — `SonarrClient`, a thin `fetch` wrapper. Auth is the `X-Api-Key`
-  header. `get`/`post`/`put`/`delete` are thin wrappers over `fetch()`, which returns parsed JSON
-  (or text for non-JSON responses) and `{ success: true }` for 204 and empty bodies. Requests use
-  `redirect: "error"` so the API key is never forwarded to another origin. `fetchText()`
-  is used for log files. Throws on non-2xx with the response body in the message.
-- **`src/sonarr/format.ts`** — shared helpers: `buildQS` (arrays are **repeated** as separate query
-  params, which is what ASP.NET model binding expects), `ok`/`err` (MCP content envelopes; `ok`
-  passes strings through unquoted), the annotation presets, the redaction helpers, `pruneUndefined`, `summarizeSeries`/`summarizeEpisode`/
-  `summarizeRelease`, and `summarizeList` (maps a bare array or a paged `{ records }` envelope).
-- **`src/tools/*.ts`** — each exports a `register*Tools(server, client)` function that `server.ts`
-  calls: `series`, `episodes`, `calendar`, `queue`, `history`, `wanted`, `blocklist`, `commands`,
-  `releases`, `profiles`, `providers`, `organization`, `settings`, `system`.
-- **`sonarr-openapi.json`** — vendored copy of the Sonarr v3 OpenAPI spec, the reference for paths,
-  query params and body schemas. Not used at runtime. Refresh with `npm run spec:update`.
+- **`src/main.rs`** - entry point. Stdio transport only (single-user). Prints the config error to
+  stderr and exits 1 if `SONARR_URL`/`SONARR_SERVER` or `SONARR_API_KEY` is missing.
+- **`src/config.rs`** - `Config::from_lookup` reads the env. The base URL is normalized by the client
+  (adds `http://`, strips trailing slashes).
+- **`src/sonarr/client.rs`** - `SonarrClient`, a thin `reqwest` wrapper (rustls with the `ring`
+  provider). Auth is the `X-Api-Key` header. `get`/`post`/`put`/`delete` return parsed JSON (or text
+  for non-JSON responses) and `{"success": true}` for 204 and empty bodies. Redirects are never
+  followed, so the API key is never forwarded to another origin. `fetch_text` is used for log files.
+  Non-2xx responses become errors with the response body in the message, with the API key redacted.
+- **`src/sonarr/format.rs`** - shared helpers: `Qs` (arrays are **repeated** as separate query params,
+  which is what ASP.NET model binding expects), `prune`, `summarize_series`/`summarize_episode`/
+  `summarize_release`, `summarize_list` (maps a bare array or a paged `{ records }` envelope), and
+  the redaction helpers (`redact_secrets`, `redact_provider`, `has_redacted`, `restore_redacted`).
+- **`src/js.rs`, `src/jsonparse.rs`** - helpers that reproduce JavaScript semantics (number
+  formatting, `JSON.stringify` output, `String(v)`, `URLSearchParams` encoding, V8's `JSON.parse`
+  error messages). The port keeps the output of the original TypeScript server byte for byte, so
+  keep using these instead of the plain `serde_json`/`format!` equivalents.
+- **`src/registry.rs`** - `Registry::tool(name, description, schema, Ann, handler)` collects tools;
+  `Registry::call` validates arguments against the schema, runs the handler and returns an
+  `Outcome { text, is_error }`. Handlers are `async fn(Ctx, Args) -> Result<Value>`. `Ann` is the
+  annotation preset: `Read`, `Write`, `Update`, `Delete`, `Destructive`.
+- **`src/schema.rs`** - the schema DSL: `string()`, `int()`, `number()`, `boolean()`,
+  `string_enum(&[..])`, `array(..)`, `object(vec![("field", schema)])`, `record()` (free-form
+  object), with chained `.optional()`, `.describe()`, `.default()`, `.min()`, `.max()`, `.regex()`.
+  One `S` produces both the MCP JSON input schema and the argument validation, whose error messages
+  follow the wording of the former TypeScript/Zod server.
+- **`src/server.rs`** - `build_registry` calls every `tools::*::register`; `SonarrServer` implements
+  rmcp's `ServerHandler` on top of the registry. `serverInfo.version` is `env!("CARGO_PKG_VERSION")`.
+- **`src/tools/*.rs`** - one module per area, each exporting `register(&mut Registry)`: `series`,
+  `episodes`, `calendar`, `queue`, `history`, `wanted`, `blocklist`, `commands`, `releases`,
+  `profiles`, `providers`, `organization`, `settings`, `system`. Shared schema pieces and helpers
+  are in `src/tools/shared.rs`.
+- **`sonarr-openapi.json`** - vendored copy of the Sonarr v3 OpenAPI spec, the reference for paths,
+  query params and body schemas. Not used at runtime. Refresh with `scripts/update-openapi.sh`.
 
-`providers.ts` and `settings.ts` generate their tools from a table (`kinds`) rather than repeating
+`providers.rs` and `settings.rs` generate their tools from a table rather than repeating
 near-identical handlers: providers get the same 7 tools each (list/get/schema/create/update/delete/
 test), config sections get `get_*` plus `update_*` when writable.
 
 ## Conventions
 
-- **ESM with Node16 module resolution: all relative imports must end in `.js`** (e.g.
-  `import { ok } from "../sonarr/format.js"`), even though the source is `.ts`.
-- **Tool handler shape:** `server.tool(name, description, zodShape, annotations, async (args) => {
-try { return ok(await client.get(...)); } catch (e) { return err(e); } })`. The third argument is a
-  raw Zod shape object (`{}` when there are no params). Match this try/catch-`ok`/`err` style exactly.
-- **Every tool has annotations.** Pass one of `READ`, `WRITE`, `UPDATE` (idempotent write), `DELETE`
-  (destructive, idempotent) or `DESTRUCTIVE` from `format.ts` as the fourth argument; `server.test.ts`
-  fails when a tool has none or when they contradict the tool's name prefix.
-- **Ids that end up in a URL path are `z.number().int().positive()`**, and config ids taken from a
-  passthrough object are validated the same way before they are interpolated.
-- **Secrets never reach the agent.** Config sections go through `redactSecrets` and every provider
-  response through `redactProvider`, which replace secret values with `[redacted]` (fields whose
+- **Every tool has an annotation preset.** Use `Read`, `Write`, `Update` (idempotent write), `Delete`
+  (destructive, idempotent) or `Destructive`; `tests/server.rs` fails when the annotations contradict
+  the tool's name prefix.
+- **Ids that end up in a URL path are positive integers** (`int().gt(0.0)`), and config ids taken from
+  a passthrough object are validated the same way before they are interpolated.
+- **Secrets never reach the agent.** Config sections go through `redact_secrets` and every provider
+  response through `redact_provider`, which replace secret values with `[redacted]` (fields whose
   `privacy` is not `normal`, secret-looking names, credentials inside URLs). Writes must never store
-  that placeholder: `update_*`/`test_*` provider tools call `restoreRedacted` to swap placeholders for
-  the stored values read from Sonarr, and `create_*` and the config updates reject them.
-- **`run_command` is limited to the `COMMANDS` allowlist** in `src/tools/commands.ts`. Do not add
+  that placeholder: `update_*`/`test_*` provider tools call `restore_redacted` to swap placeholders
+  for the stored values read from Sonarr, and `create_*` and the config updates reject them.
+- **`run_command` is limited to the `COMMANDS` allowlist** in `src/tools/commands.rs`. Do not add
   commands that touch the host (`ApplicationUpdate`, `ResetApiKey`, log deletion).
 - **Tool params are `snake_case`; Sonarr's JSON is `camelCase`.** Handlers translate at the boundary.
 - **List tools summarize by default.** Sonarr resources are very large (images, overviews, alternate
@@ -85,25 +103,42 @@ try { return ok(await client.get(...)); } catch (e) { return err(e); } })`. The 
   `detailed: true` for the raw payload.
 - **Partial updates are read-modify-write.** Sonarr's PUT endpoints replace the whole resource, so
   `update_series` and `set_season_monitored` GET the current object, merge the given fields with
-  `pruneUndefined`, and PUT it back. Do the same for any new update tool.
+  `prune`, and PUT it back. Do the same for any new update tool.
 - **Complex provider bodies are passthrough.** Indexers, download clients, import lists,
-  notifications, quality profiles, custom formats and config sections take a `z.record(z.unknown())`
-  object rather than an enumerated schema — their shape is implementation-specific and comes from the
+  notifications, quality profiles, custom formats and config sections take a `record()` object
+  rather than an enumerated schema - their shape is implementation-specific and comes from the
   matching `/schema` endpoint.
-- **Don't add comments, docstrings, or type annotations** unless they already exist in the file
-  you're editing (per global preference).
+- **Don't add comments or docstrings** (per global preference).
 - **Destructive defaults are safe.** File deletion and download-client removal must be opt-in
   parameters that default to the non-destructive choice, and the tool description must say so. Do not
   add tools for shutdown, backup restore or update installation.
 - **Secrets:** the repo is public. Never log the API key; only read it from env. Tests use fake
   credentials.
+- **Versions:** `Cargo.toml` and `package.json` must carry the same version
+  (`scripts/check-npm-package.sh` and CI check it).
 
 ## Tests
 
-Tests live in `src/__tests__/*.test.ts`, with shared fixtures in `src/__tests__/helpers.ts` (not a
-test file itself, so vitest's `src/**/*.test.ts` glob skips it). `collectTools(...registrars)` passes
-a fake `{ tool: (name, desc, schema, annotations, handler) => ... }` server to the `register*Tools` functions to
-capture handlers, then `stubFetch()` stubs global `fetch` and `callAt(mockFetch, i)` asserts the exact
-URL, method and parsed body of each request. Assert both the outgoing request and the output shaping.
-`config.ts` reads env at import time and exits if it's missing, so `config.test.ts` `vi.stubEnv(...)`
-then dynamically `import()`s it. `server.test.ts` guards against duplicate tool names across groups.
+Integration tests live in `tests/*.rs`, one per tool area, plus `client.rs` and `server.rs`;
+`tests/common/mod.rs` holds the shared harness. Config, format, schema and JSON-parse unit tests sit
+next to their code. Tool tests run the real registry against a wiremock server:
+`env(register)` starts the server with the tools registered, `e.script(vec![ok(json!(..))])` queues
+replies in order, `e.call("tool", json!({..}))` runs a tool, and `e.url(i)`, `e.method(i)` and
+`e.body(i)` assert the exact path with query, method and body of each request. Assert both the
+outgoing request and the output shaping. `server.rs` guards against duplicate tool names across
+groups, checks the tool order and counts, and checks the annotations.
+
+## npm package and CI
+
+`package.json` has no dependencies and no scripts. `bin/sonarr-mcp.js` resolves
+`binaries/<platform>-<arch>/sonarr-mcp[.exe]`, spawns it with inherited stdio, forwards
+SIGINT/SIGTERM/SIGHUP and mirrors its exit code or signal. `binaries/` is gitignored build output
+filled by CI (`linux-x64`, `linux-arm64` as static musl builds, `darwin-x64`, `darwin-arm64`,
+`win32-x64`). To try the package locally, build a release binary, copy it to
+`binaries/linux-x64/sonarr-mcp` (the directory for your platform) and run
+`scripts/check-npm-package.sh`; delete `binaries/` afterwards.
+
+`publish.yml` (GitHub release or manual dispatch) builds all targets through `build.yml`, lays the
+artifacts out under `binaries/`, tests, publishes to npm with trusted publishing (skipping a version
+already on npm) and, for releases, attaches the binaries and `SHA256SUMS` to the release. Every
+action is pinned to a full commit SHA with the version as a trailing comment.
