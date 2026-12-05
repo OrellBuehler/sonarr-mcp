@@ -1,0 +1,15 @@
+pub mod blocklist;
+pub mod calendar;
+pub mod commands;
+pub mod episodes;
+pub mod history;
+pub mod organization;
+pub mod profiles;
+pub mod providers;
+pub mod queue;
+pub mod releases;
+pub mod series;
+pub mod settings;
+pub mod shared;
+pub mod system;
+pub mod wanted;
