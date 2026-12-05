@@ -10,7 +10,7 @@ repository = "https://github.com/OrellBuehler/sonarr-mcp"
 [dependencies]
 rmcp = { version = "3.12", default-features = false, features = ["server", "transport-io"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "time"] }
-serde_json = { version = "1", features = ["preserve_order"] }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "gzip", "deflate"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 url = "2"
