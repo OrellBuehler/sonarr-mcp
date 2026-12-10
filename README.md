@@ -141,10 +141,11 @@ cargo build --release   # target/release/sonarr-mcp
 cargo test
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
-scripts/update-openapi.sh   # refresh sonarr-openapi.json from the Sonarr repo
+scripts/update-openapi.sh [tag]   # pin sonarr-openapi.json to a Sonarr release
+scripts/check-api.sh              # check the tools against the pinned API spec
 ```
 
-`sonarr-openapi.json` is a vendored copy of the [Sonarr v3 OpenAPI spec](https://sonarr.tv/docs/api/) and is the reference for tool parameters — it is not used at runtime.
+`sonarr-openapi.json` is a vendored copy of the [Sonarr v3 OpenAPI spec](https://sonarr.tv/docs/api/) and is the reference for tool parameters — it is not used at runtime. It is pinned to a release tag (`sonarr-openapi.version`); CI checks the tools' requests against it and a weekly workflow opens an `api-drift` issue when Sonarr releases a newer stable version or changes an endpoint the tools use.
 
 ## License
 

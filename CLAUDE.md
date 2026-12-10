@@ -19,7 +19,8 @@ cargo test                                   # all unit and integration tests
 cargo fmt --check                            # cargo fmt to fix
 cargo clippy --all-targets -- -D warnings
 scripts/check-npm-package.sh                 # needs binaries/linux-x64/sonarr-mcp (see below)
-scripts/update-openapi.sh                    # refresh sonarr-openapi.json from the Sonarr repo
+scripts/update-openapi.sh [tag]              # pin sonarr-openapi.json to a Sonarr release (default: latest stable)
+scripts/check-api.sh                         # tests with request logging, then the API contract check
 ```
 
 Run a single test file or pattern:
@@ -77,11 +78,33 @@ registry with `server.rs:build_registry`, wraps it in `SonarrServer` and serves 
   `profiles`, `providers`, `organization`, `settings`, `system`. Shared schema pieces and helpers
   are in `src/tools/shared.rs`.
 - **`sonarr-openapi.json`** - vendored copy of the Sonarr v3 OpenAPI spec, the reference for paths,
-  query params and body schemas. Not used at runtime. Refresh with `scripts/update-openapi.sh`.
+  query params and body schemas. Not used at runtime. Pinned to a release tag, see "API coverage and drift".
 
 `providers.rs` and `settings.rs` generate their tools from a table rather than repeating
 near-identical handlers: providers get the same 7 tools each (list/get/schema/create/update/delete/
 test), config sections get `get_*` plus `update_*` when writable.
+
+## API coverage and drift
+
+- `sonarr-openapi.json` is the Sonarr spec of the release tag in `sonarr-openapi.version`, from `Sonarr/Sonarr`
+  (`scripts/update-openapi.sh [tag]`, default the latest stable release). CI fails if the file is not
+  byte-identical to that tag's spec (`scripts/check-openapi.sh`), so never edit it by hand.
+- With `SONARR_ENDPOINT_LOG` set, the test harness (`Env::call`) logs every request a tool makes.
+  `scripts/api-contract.py` matches that log against the spec and fails for a request that is not in
+  the spec, a deprecated operation, a query parameter the spec does not list, a tool no test calls,
+  and a spec operation that has neither a tool nor a line in `api-scope.txt`. CI runs it after the
+  tests; locally run `scripts/check-api.sh`. A tool's endpoints only count when a test exercises
+  them, so every request branch of a tool needs a test (`tests/api_paths.rs` holds the smoke cases).
+- `api-scope.txt` accounts for every operation without a tool: `[out of scope]` and
+  `[not covered yet]` (the backlog; remove a line when a tool covers it). A line is `[METHOD ]path`,
+  `*` matches anything. `[spec gaps]` holds the exact problem lines that are the spec's fault. Stale
+  lines fail.
+- `api-drift.yml` runs weekly and on demand: it compares the pinned spec with the spec of the latest
+  stable release (`scripts/api-drift.py`) and opens or updates the one `api-drift` issue when a newer
+  stable release exists or an operation the tools use changed. Pre-releases are ignored.
+- To move to a new release: `scripts/update-openapi.sh [tag]` (prints what changed for the
+  operations the tools use), then `scripts/check-api.sh`, give every new operation a tool or a line
+  in `api-scope.txt` and adapt the tools whose operations changed.
 
 ## Conventions
 
