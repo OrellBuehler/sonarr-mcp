@@ -1,0 +1,61 @@
+# Spec operations without a tool. A line is `[METHOD ]path`; `*` matches anything.
+# `[spec gaps]` holds exact problem lines that are the spec's fault or a known deviation.
+
+[out of scope]
+/
+/api
+/{path}
+/content/*
+/feed/*
+/login
+/logout
+/ping
+/api/v3/mediacover/*
+/api/v3/filesystem*
+/api/v3/localization*
+/api/v3/log/file/update*
+/api/v3/system/backup/*
+/api/v3/system/shutdown
+/api/v3/system/routes*
+/api/v3/config/host/{id}
+POST /api/v3/release/push
+/api/v3/metadata*
+
+[not covered yet]
+/api/v3/autotagging*
+/api/v3/customfilter*
+/api/v3/indexerflag
+/api/v3/languageprofile*
+/api/v3/delayprofile/*
+POST /api/v3/delayprofile
+/api/v3/config/*/{id}
+/api/v3/language/{id}
+/api/v3/qualitydefinition/*
+/api/v3/releaseprofile/{id}
+/api/v3/remotepathmapping/{id}
+/api/v3/importlistexclusion/*
+/api/v3/tag/*
+/api/v3/wanted/*/{id}
+/api/v3/calendar/{id}
+/api/v3/episode/{id}
+/api/v3/episodefile/{id}
+/api/v3/episodefile/bulk
+/api/v3/customformat/bulk
+/api/v3/downloadclient/bulk
+/api/v3/importlist/bulk
+/api/v3/indexer/bulk
+/api/v3/downloadclient/action/*
+/api/v3/importlist/action/*
+/api/v3/indexer/action/*
+/api/v3/notification/action/*
+/api/v3/downloadclient/testall
+/api/v3/importlist/testall
+/api/v3/indexer/testall
+/api/v3/notification/testall
+POST /api/v3/manualimport
+POST /api/v3/seasonpass
+POST /api/v3/series/import
+
+[spec gaps]
+# the unpaged list is deprecated in the spec; the paged variant answers in another shape
+list_import_list_exclusions: GET /api/v3/importlistexclusion is deprecated

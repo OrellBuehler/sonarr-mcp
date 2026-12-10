@@ -15,6 +15,7 @@ async fn registry() -> (wiremock::MockServer, sonarr_mcp::registry::Registry) {
 async fn registers_every_tool_group_without_name_collisions() {
     let (_s, r) = registry().await;
     let names = r.names();
+    log_tools(&names);
     let unique: HashSet<_> = names.iter().collect();
     assert_eq!(unique.len(), names.len());
     assert_eq!(names.len(), 136);

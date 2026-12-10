@@ -1,10 +1,23 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-OUT="${1:-$ROOT/sonarr-openapi.json}"
-SPEC_URL="${SONARR_SPEC_URL:-https://raw.githubusercontent.com/Sonarr/Sonarr/develop/src/Sonarr.Api.V3/openapi.json}"
+cd "$(dirname "$0")/.."
+REPO="${SONARR_REPO:-Sonarr/Sonarr}"
+TAG="${1:-}"
+if [ -z "$TAG" ]; then
+	TAG="$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" | python3 -c 'import json, sys; print(json.load(sys.stdin)["tag_name"])')"
+fi
+OLD="$(tr -d '[:space:]' < sonarr-openapi.version)"
+NEW="$(mktemp)"
+trap 'rm -f "$NEW"' EXIT
 
-curl -fsSL "$SPEC_URL" -o "$OUT"
+curl -fsSL --retry 3 -o "$NEW" "https://raw.githubusercontent.com/$REPO/$TAG/src/Sonarr.Api.V3/openapi.json"
+python3 -c 'import json, sys; json.load(open(sys.argv[1]))' "$NEW"
 
-echo "Wrote $OUT (version $(node -p "require('$OUT').info.version"))"
+if [ -f target/api/endpoints.json ]; then
+	python3 scripts/api-drift.py --pinned sonarr-openapi.json --pinned-label "$OLD" --compare "$NEW" --compare-label "$TAG"
+fi
+
+cp "$NEW" sonarr-openapi.json
+echo "$TAG" > sonarr-openapi.version
+echo "sonarr-openapi.json is now Sonarr $TAG (was $OLD). Run scripts/check-api.sh next."
