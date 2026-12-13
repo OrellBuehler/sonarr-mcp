@@ -147,6 +147,13 @@ scripts/check-api.sh              # check the tools against the pinned API spec
 
 `sonarr-openapi.json` is a vendored copy of the [Sonarr v3 OpenAPI spec](https://sonarr.tv/docs/api/) and is the reference for tool parameters — it is not used at runtime. It is pinned to a release tag (`sonarr-openapi.version`); CI checks the tools' requests against it and a weekly workflow opens an `api-drift` issue when Sonarr releases a newer stable version or changes an endpoint the tools use.
 
+### Releasing
+
+Run Actions > Publish > Run workflow with the version (or `gh workflow run publish.yml -f version=X.Y.Z`).
+It builds, publishes to npm, creates the tag and GitHub release, and smoke-tests the published
+package; `dry_run` stops before publishing. The version committed in `Cargo.toml` and `package.json`
+is a `0.0.0` placeholder, stamped at build time by `scripts/set-version.sh`.
+
 ## License
 
 MIT
