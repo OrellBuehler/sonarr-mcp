@@ -139,30 +139,36 @@ pub fn register(r: &mut Registry) {
 
     r.tool(
         "list_import_list_exclusions",
-        "List series excluded from import lists — series that lists will never re-add.",
+        "Page through series excluded from import lists — series that lists will never re-add.",
         object(vec![
             (
                 "page",
-                number()
-                    .optional()
-                    .describe("Page number; unpaged when omitted"),
+                number().optional().describe("Page number (default 1)"),
             ),
-            ("page_size", number().optional().describe("Items per page")),
+            (
+                "page_size",
+                number().optional().describe("Items per page (default 100)"),
+            ),
+            (
+                "sort_key",
+                string()
+                    .optional()
+                    .describe("Field to sort by, e.g. 'title'"),
+            ),
+            ("sort_direction", sort_direction()),
         ]),
         Ann::Read,
         |c, a| async move {
-            if a.has("page") || a.has("page_size") {
-                let qs = Qs::new()
-                    .add("page", a.get("page"))
-                    .add("pageSize", a.get("page_size"))
-                    .build();
-                return c
-                    .client
-                    .get(&format!("/api/v3/importlistexclusion/paged{qs}"))
-                    .await;
-            }
-            let data = c.client.get("/api/v3/importlistexclusion").await?;
-            with_count(&data, "exclusions")
+            let page_size = a.get("page_size").cloned().unwrap_or(json!(100));
+            let qs = Qs::new()
+                .add("page", a.get("page"))
+                .add("pageSize", Some(&page_size))
+                .add("sortKey", a.get("sort_key"))
+                .add("sortDirection", a.get("sort_direction"))
+                .build();
+            c.client
+                .get(&format!("/api/v3/importlistexclusion/paged{qs}"))
+                .await
         },
     );
 
