@@ -20,6 +20,8 @@
 /api/v3/config/host/{id}
 POST /api/v3/release/push
 /api/v3/metadata*
+# deprecated, list_import_list_exclusions uses the paged variant
+GET /api/v3/importlistexclusion
 
 [not covered yet]
 /api/v3/autotagging*
@@ -57,5 +59,3 @@ POST /api/v3/seasonpass
 POST /api/v3/series/import
 
 [spec gaps]
-# the unpaged list is deprecated in the spec; the paged variant answers in another shape
-list_import_list_exclusions: GET /api/v3/importlistexclusion is deprecated

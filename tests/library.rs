@@ -106,15 +106,29 @@ async fn list_root_folders_reports_the_unmapped_folder_count_instead_of_the_list
 }
 
 #[tokio::test]
-async fn list_import_list_exclusions_switches_to_the_paged_endpoint_when_paging_is_requested() {
+async fn list_import_list_exclusions_uses_the_paged_endpoint_with_a_default_page_size() {
     let e = env(register).await;
-    e.script(vec![ok(json!([{"id": 1}])), ok(json!({"records": []}))])
-        .await;
-    e.call("list_import_list_exclusions", json!({})).await;
-    assert_eq!(e.url(0).await, "/api/v3/importlistexclusion");
-    e.call("list_import_list_exclusions", json!({"page": 2}))
-        .await;
-    assert_eq!(e.url(1).await, "/api/v3/importlistexclusion/paged?page=2");
+    e.script(vec![
+        ok(json!({"page": 1, "pageSize": 100, "totalRecords": 1, "records": [{"id": 1}]})),
+        ok(json!({"records": []})),
+    ])
+    .await;
+    let res = e.call("list_import_list_exclusions", json!({})).await;
+    assert_eq!(
+        e.url(0).await,
+        "/api/v3/importlistexclusion/paged?pageSize=100"
+    );
+    assert_eq!(parsed(&res)["totalRecords"], 1);
+    assert_eq!(parsed(&res)["records"][0], json!({"id": 1}));
+    e.call(
+        "list_import_list_exclusions",
+        json!({"page": 2, "page_size": 5, "sort_key": "title", "sort_direction": "ascending"}),
+    )
+    .await;
+    assert_eq!(
+        e.url(1).await,
+        "/api/v3/importlistexclusion/paged?page=2&pageSize=5&sortKey=title&sortDirection=ascending"
+    );
 }
 
 #[tokio::test]
