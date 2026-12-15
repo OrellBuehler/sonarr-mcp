@@ -31,59 +31,77 @@ Things you can ask once it's connected:
 >
 > "Which of my series are still below their quality cutoff?"
 
-## Quick start
+## Why Rust
 
-The server is a single native binary. Pick one of three ways to get it.
+An MCP client starts its own copy of the server for every session, so what one server process costs is paid once per open session. The server was first written in TypeScript for Node.js and is now a Rust program that builds to a single native binary. There is no JavaScript runtime to start and no `node_modules` to install, so there is less overhead per process.
 
-1. Get your API key from Sonarr: **Settings > General > Security > API Key**
-2. Install and register the server with your MCP client.
+Measured on the last Node.js release and on the Rust version named in the table:
 
-**npx** (needs Node 18 or newer; the npm package [`@orellbuehler/sonarr-mcp`](https://www.npmjs.com/package/@orellbuehler/sonarr-mcp) bundles the binaries for Linux x64 and arm64 (static musl), macOS x64 and arm64, and Windows x64). With Claude Code:
+|                                    | Node.js (0.2.3) | Rust (0.4.0)     |
+| ---------------------------------- | --------------- | ---------------- |
+| Time to `initialize` answer        | 233 ms          | 6 ms             |
+| Resident memory after `tools/list` | 75 MB           | 4 MB             |
+| Installed size                     | 29 MB           | 3.4 MB, one file |
 
-```bash
-claude mcp add sonarr \
-  --env SONARR_URL=http://your-sonarr-host:8989 \
-  --env SONARR_API_KEY=your-api-key \
-  -- npx -y @orellbuehler/sonarr-mcp
-```
+The figures come from one machine (Ryzen 7 5800X3D, Linux x64, Node 22.17) and are the median of 5 runs. Time to `initialize` answer is the time from process start to the answer to the MCP `initialize` request. Memory is the resident set size (RSS) after a `tools/list` request. Both versions were started directly, not through `npx`, and the Rust figures are for the code of the version named in the table. Other hardware will give other numbers.
 
-Or as JSON config (Claude Desktop and most other MCP clients use the same shape):
+These savings apply when the MCP client runs the binary itself. With `npx`, the npm process and a small Node launcher stay running next to the server for the whole session, and it takes longer to start. For [homeassistant-mcp](https://github.com/OrellBuehler/homeassistant-mcp), a sibling package with the same launcher, the total was about 175 MB resident (npm about 125 MB, launcher about 45 MB, server about 4 MB) and starting took 1 to 2 s. This was not measured for this package.
 
-```json
-{
-  "mcpServers": {
-    "sonarr": {
-      "command": "npx",
-      "args": ["-y", "@orellbuehler/sonarr-mcp"],
-      "env": {
-        "SONARR_URL": "http://your-sonarr-host:8989",
-        "SONARR_API_KEY": "your-api-key"
-      }
-    }
-  }
-}
-```
+`npx` is the convenient option: it needs only Node 18 or newer and no Rust toolchain, and `npx -y @orellbuehler/sonarr-mcp@latest` picks up new releases. The binary from `cargo install` or a release download is the lean one: the client runs it directly and no Node process stays behind.
 
-**Prebuilt binary:** download `sonarr-mcp-<platform>` (`.exe` on Windows; platforms are `linux-x64`, `linux-arm64`, `darwin-x64`, `darwin-arm64`, `win32-x64`) from the [GitHub Releases](https://github.com/OrellBuehler/sonarr-mcp/releases) page, check it against `SHA256SUMS` (`sha256sum -c --ignore-missing SHA256SUMS`), make it executable (`chmod +x`) and register its path:
+## Install
+
+The server is a single native binary. All three ways below run the same server; they differ in how it is started and updated (see [Why Rust](#why-rust)).
+
+First get your API key from Sonarr: **Settings > General > Security > API Key**. Then register the server with your MCP client using one of the options below and restart the client. The tools are available immediately.
+
+### npx
+
+Needs Node 18 or newer and no Rust toolchain. The npm package [`@orellbuehler/sonarr-mcp`](https://www.npmjs.com/package/@orellbuehler/sonarr-mcp) bundles the binaries for Linux x64 and arm64 (static musl), macOS x64 and arm64, and Windows x64 behind a small Node launcher.
 
 ```bash
 claude mcp add sonarr \
   --env SONARR_URL=http://your-sonarr-host:8989 \
   --env SONARR_API_KEY=your-api-key \
-  -- /path/to/sonarr-mcp
+  -- npx -y @orellbuehler/sonarr-mcp@latest
 ```
 
-In a JSON config, set `"command"` to the binary's path and leave `"args"` out.
+`@latest` makes npx pick up new releases; use `@orellbuehler/sonarr-mcp@X.Y.Z` to stay on one version.
 
-**From source** (needs Rust 1.85 or newer):
+### cargo install
+
+Needs Rust 1.85 or newer. The package is not on crates.io, so install it from GitHub:
 
 ```bash
 cargo install --git https://github.com/OrellBuehler/sonarr-mcp
 ```
 
-This puts `sonarr-mcp` in `~/.cargo/bin`.
+This builds the current `main` and puts `sonarr-mcp` in `~/.cargo/bin`. Register the binary by its absolute path, because an MCP client may not have that directory on its `PATH`:
 
-3. Restart your MCP client. The tools are available immediately.
+```bash
+claude mcp add sonarr \
+  --env SONARR_URL=http://your-sonarr-host:8989 \
+  --env SONARR_API_KEY=your-api-key \
+  -- "$HOME/.cargo/bin/sonarr-mcp"
+```
+
+To build a release instead of `main`, add `--tag vX.Y.Z`. To update, run the same command again, with `--force` if cargo reports that the package is already installed. A build from git reports version 0.0.0, because the version is only stamped at release time.
+
+### Prebuilt binary
+
+Download `sonarr-mcp-<platform>` (`.exe` on Windows; platforms are `linux-x64`, `linux-arm64`, `darwin-x64`, `darwin-arm64`, `win32-x64`) from the [GitHub Releases](https://github.com/OrellBuehler/sonarr-mcp/releases) page, check it against `SHA256SUMS`, make it executable (`chmod +x`) and register its path. Like the `cargo install` binary, it runs without Node.
+
+```bash
+sha256sum --check --ignore-missing SHA256SUMS
+chmod +x sonarr-mcp-linux-x64
+
+claude mcp add sonarr \
+  --env SONARR_URL=http://your-sonarr-host:8989 \
+  --env SONARR_API_KEY=your-api-key \
+  -- /path/to/sonarr-mcp-linux-x64
+```
+
+See [Usage with Claude Code](#usage-with-claude-code) for the equivalent JSON config. For any other MCP client, run the binary (or `npx -y @orellbuehler/sonarr-mcp@latest`) with `SONARR_URL` and `SONARR_API_KEY` set in the environment.
 
 If Sonarr runs behind a reverse proxy with a URL base, include it in `SONARR_URL` (e.g. `https://media.example.com/sonarr`).
 
@@ -96,6 +114,43 @@ If Sonarr runs behind a reverse proxy with a URL base, include it in `SONARR_URL
 | `SONARR_API_KEY` | yes      | API key from Settings > General > Security.                                                                    |
 
 The server speaks stdio only — it is a single-user, single-instance server. It is never asked for your key over the network; the key is read from the environment and sent to Sonarr as the `X-Api-Key` header. Redirects are not followed, so the key is never forwarded to another host — point `SONARR_URL` at the final address, including the URL base.
+
+## Usage with Claude Code
+
+`claude mcp add` (see [Install](#install)) registers the server for you. The equivalent JSON for a project `.mcp.json`, or under `mcpServers` in `~/.claude.json`, with `npx`:
+
+```json
+{
+  "mcpServers": {
+    "sonarr": {
+      "command": "npx",
+      "args": ["-y", "@orellbuehler/sonarr-mcp@latest"],
+      "env": {
+        "SONARR_URL": "http://your-sonarr-host:8989",
+        "SONARR_API_KEY": "your-api-key"
+      }
+    }
+  }
+}
+```
+
+With the `cargo install` binary or a download, set `command` to its absolute path and drop `args`:
+
+```json
+{
+  "mcpServers": {
+    "sonarr": {
+      "command": "/home/you/.cargo/bin/sonarr-mcp",
+      "env": {
+        "SONARR_URL": "http://your-sonarr-host:8989",
+        "SONARR_API_KEY": "your-api-key"
+      }
+    }
+  }
+}
+```
+
+Claude Desktop uses the same shape in `claude_desktop_config.json`.
 
 ## Available tools
 
